@@ -1,0 +1,12 @@
+{
+  "description": "Self-contained Rust (Tauri v2 + WebKitGTK) app for GeForce NOW web",
+  "devDependencies": {
+    "@tauri-apps/cli": "2.8.4"
+  },
+  "name": "geforce-now-linux",
+  "private": true,
+  "scripts": {
+    "tauri": "tauri"
+  },
+  "version": "2.0.0"
+}

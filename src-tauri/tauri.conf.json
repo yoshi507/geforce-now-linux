@@ -1,0 +1,53 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "security": {
+      "csp": null
+    },
+    "windows": []
+  },
+  "build": {
+    "frontendDist": "../frontend"
+  },
+  "bundle": {
+    "active": true,
+    "category": "Game",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png"
+    ],
+    "linux": {
+      "appimage": {
+        "bundleMediaFramework": true
+      },
+      "deb": {
+        "depends": [
+          "gstreamer1.0-plugins-good",
+          "gstreamer1.0-plugins-bad",
+          "gstreamer1.0-libav"
+        ],
+        "provides": [
+          "geforce-now-linux"
+        ],
+        "conflicts": [
+          "geforce-now-linux"
+        ],
+        "replaces": [
+          "geforce-now-linux"
+        ]
+      }
+    },
+    "longDescription": "GeForce NOW Linux is a self-contained Rust application (Tauri v2 with an embedded WebKitGTK webview) that opens play.geforcenow.com fullscreen with a persistent login. No installed Chrome/Chromium/Brave is required. Unofficial, not affiliated with NVIDIA.",
+    "shortDescription": "GeForce NOW web in a self-contained Rust app",
+    "targets": [
+      "deb",
+      "appimage"
+    ]
+  },
+  "identifier": "com.yoshi507.geforcenowlinux",
+  "mainBinaryName": "geforce-now-linux",
+  "productName": "GeForce NOW Linux",
+  "version": "2.0.0"
+}
