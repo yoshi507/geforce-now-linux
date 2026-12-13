@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=GeForce NOW
+Comment=Play GeForce NOW web in your default browser, fullscreen
+Exec=geforce-now-linux
+Icon=geforce-now-linux
+Terminal=false
+Categories=Game;Network;
+Keywords=geforce;now;nvidia;cloud;gaming;streaming;
+StartupWMClass=play.geforcenow.com

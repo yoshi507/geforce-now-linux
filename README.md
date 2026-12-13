@@ -1,156 +1,105 @@
 # GeForce NOW Linux
 
-A self-contained **Rust** app for [GeForce NOW web](https://play.geforcenow.com)
-— Tauri v2 with an embedded WebKitGTK webview. The Rust binary itself does
-the work: no installed Chrome/Chromium/Brave is required, and no
-Electron/Chromium is bundled.
+A tiny **Rust** launcher that opens [GeForce NOW web](https://play.geforcenow.com)
+in **your default browser** — whatever it is — fullscreen, with a
+persistent login. No Electron, no bundled browser, and (since v1.1.0)
+**no Chromium dependency**.
 
 ![icon](assets/icon-128.png)
 
-> Unofficial app. Not affiliated with or endorsed by NVIDIA.
+> Unofficial launcher. Not affiliated with or endorsed by NVIDIA.
 > GeForce NOW is a trademark of NVIDIA Corporation.
 
-## ⚠️ Read this first: streaming is currently blocked by WebKitGTK
+## How it works
 
-v2 was built because v1 depended on an installed Chromium-based browser.
-The app itself works — it launches, loads GeForce NOW fullscreen and keeps a
-persistent login — **but on a stock Ubuntu/Debian WebKitGTK the GeForce NOW
-web app crashes on its loading splash and never reaches login**, because:
+Detection order: `--browser` / `GFN_BROWSER`, then
+`xdg-settings get default-web-browser`, then
+`xdg-mime query default x-scheme-handler/https`, then `$BROWSER`,
+then a scan of well-known browsers (PATH + Flatpak). The default
+browser's `.desktop` file is resolved to its real `Exec` line,
+including Flatpak defaults.
 
-- GeForce NOW streaming needs **WebRTC (`RTCPeerConnection`) with H.264**
-  (NVIDIA's codecs are AV1 / H.265 / H.264 — no VP9).
-- Distro WebKitGTK builds (what Tauri uses on Linux) ship WebRTC
-  disabled/incomplete: `RTCPeerConnection` is `undefined` even with the
-  `enable-webrtc` setting turned on, which this app does.
-- Verified 2026-12-13 in a VM (Ubuntu 24.04, WebKitGTK 2.52.6): the page
-  loads (`play.geforcenow.com/mall/`, title “GeForce NOW”), then throws
-  `ReferenceError: Can't find variable: RTCPeerConnection` and stays on the
-  NVIDIA splash. Gamepad API, pointer lock, `getUserMedia`, MediaSource,
-  H.264 `canPlayType: "probably"` and WebGL2 are all present — WebRTC is
-  the one missing piece, and it's the piece streaming is made of.
+What you get depends on your default:
 
-Run `geforce-now-linux --probe` on your machine to see exactly what your
-WebKitGTK supports before judging. If a future distro WebKitGTK (or the
-in-progress libwebrtc backend) enables WebRTC, this app should start
-working with no code change.
+| Default browser | Behaviour |
+|---|---|
+| Chromium-family (Chrome, Chromium, Brave, Edge, Vivaldi, Opera…) | Dedicated app window (`--app=`), own persistent profile at `~/.local/share/geforce-now-linux/profile`, fullscreen |
+| Firefox-family (Firefox, LibreWolf, Waterfox…) | Dedicated profile at `~/.local/share/geforce-now-linux/profile-firefox` (your normal profile is untouched, `--no-remote`), kiosk mode for fullscreen |
+| Anything else | Plain open of `https://play.geforcenow.com` in that browser |
 
-Alternatives considered, honestly:
+Sign in once; the dedicated profile keeps you signed in across restarts.
 
-- **CEF (embedded Chromium, ~150 MB+):** WebRTC works, but stock CEF
-  builds have proprietary codecs disabled, so **no H.264/AAC** — GeForce
-  NOW's baseline codec. Fixing that means building Chromium from source
-  (16 GB+ RAM, ~120 GB disk, hours, codec licensing). Not shipped silently.
-- **Servo:** no WebRTC. Not viable.
-- **v1.0.0 launcher** (still the latest release): tiny Rust binary that
-  opens GeForce NOW in your installed Chromium app window. It depends on
-  Chromium — that was the complaint — but it actually streams.
-- **NVIDIA's official Linux client** (Ubuntu 24.04, Flatpak) if your
-  hardware meets its Vulkan video-decode requirements.
+### Why not a self-contained Rust/Tauri app?
 
-## What v2 does
+Tried it — see the [`tauri-experiment`](../../tree/tauri-experiment)
+branch. Stock WebKitGTK (what Tauri uses on Linux) ships with WebRTC
+disabled/incomplete: GeForce NOW's page crashes on the NVIDIA splash
+(`RTCPeerConnection` is undefined) and never reaches login. Streaming
+needs WebRTC + H.264 decode + Gamepad API + pointer lock, which your
+default browser already has. So the Rust binary (~400 KB) detects and
+drives that browser instead of bundling ~150 MB of Chromium.
 
-- Embedded WebKitGTK webview loading `https://play.geforcenow.com`,
-  **fullscreen by default** (`--windowed` for a normal window)
-- **Persistent session** at `~/.local/share/geforce-now-linux/webview` —
-  sign in once, stay signed in. (Separate from v1's Chromium profile,
-  which WebKit can't read, so v2 asks you to sign in once more.)
-- Rust-side WebKit settings: media stream, WebRTC, MediaSource, encrypted
-  media, fullscreen, autoplay, hardware acceleration all enabled;
-  media/pointer-lock permission requests auto-allowed **only** for
-  `geforcenow.com` / `nvidia.com` pages, denied elsewhere
-- Chrome user-agent so GeForce NOW serves its web client;
-  `--spoof-windows` for settings hidden from Linux user agents
-- Native menu/shortcuts handled by Rust: **F11** fullscreen,
-  **Ctrl+R** reload, **Ctrl+Q** quit
-- `--probe` diagnostics (JSON: WebRTC, mediaDevices, gamepad, pointer
-  lock, H.264/VP9/Opus, page errors) and `--reset-profile`
+**Honest limit:** streaming quality is whatever your default browser
+supports. Chrome/Chromium/Brave/Edge and Firefox all do WebRTC + H.264
+and should stream; an exotic default browser might load the page but
+fail to stream. `--check` shows exactly what will be launched.
 
 ## Install
-
-> v2.0.0 is **not released yet** — because of the streaming blocker above,
-> v1.0.0 remains the latest release until a decision is made (ship v2
-> anyway, do a CEF build, or keep v1). The commands below are for when
-> v2 is released; until then, build from source.
 
 ### .deb (Debian/Ubuntu/Mint)
 
 ```bash
-curl -LO https://github.com/yoshi507/geforce-now-linux/releases/download/v2.0.0/geforce-now-linux_2.0.0_amd64.deb
-sudo apt install ./geforce-now-linux_2.0.0_amd64.deb
+curl -LO https://github.com/yoshi507/geforce-now-linux/releases/download/v1.1.0/geforce-now-linux_1.1.0_amd64.deb
+sudo apt install ./geforce-now-linux_1.1.0_amd64.deb
+geforce-now-linux --check   # see your detected default browser + command
+geforce-now-linux
 ```
 
-The .deb depends on the **system** `libwebkit2gtk-4.1-0` + GTK3 +
-GStreamer plugin libraries — a system library, not a browser. apt pulls
-them in if missing; no Chrome/Chromium/Brave is needed or installed.
+The .deb depends only on `xdg-utils` — no browser is pulled in.
 
 ### AppImage (any distro)
 
 ```bash
-curl -LO https://github.com/yoshi507/geforce-now-linux/releases/download/v2.0.0/GeForce-NOW-Linux-2.0.0-x86_64.AppImage
-chmod +x GeForce-NOW-Linux-2.0.0-x86_64.AppImage
-./GeForce-NOW-Linux-2.0.0-x86_64.AppImage
+curl -LO https://github.com/yoshi507/geforce-now-linux/releases/download/v1.1.0/GeForce-NOW-Linux-1.1.0-x86_64.AppImage
+chmod +x GeForce-NOW-Linux-1.1.0-x86_64.AppImage
+./GeForce-NOW-Linux-1.1.0-x86_64.AppImage --check
+./GeForce-NOW-Linux-1.1.0-x86_64.AppImage
 ```
-
-The AppImage bundles WebKitGTK/GTK/GStreamer itself, so it needs no
-installed browser or webview library — at the cost of size (see below).
 
 ## Usage
 
 ```bash
-geforce-now-linux              # fullscreen (default)
+geforce-now-linux              # default browser, fullscreen
 geforce-now-linux --windowed   # normal window
-geforce-now-linux --spoof-windows
-geforce-now-linux --probe      # print webview capability JSON, then exit
-geforce-now-linux --reset-profile   # log out (session kept as backup)
+geforce-now-linux --kiosk      # kiosk mode
+geforce-now-linux --check      # detected browser/source/profile/command
+geforce-now-linux --browser firefox   # override the default for this run
+geforce-now-linux --spoof-windows     # Windows UA (unlocks some GFN settings)
+geforce-now-linux --reset-profile     # log out (profiles kept as backups)
+geforce-now-linux -- --force-device-scale-factor=1.25   # extra browser flags
 ```
 
-## Sizes (v2 vs v1)
+Environment: `GFN_BROWSER=<name|path|flatpak-id>` overrides detection.
 
-| | v1.0.0 (Chromium launcher) | v2.0.0 (Tauri/WebKitGTK) |
-|---|---|---|
-| Binary | ~370 KB | ~4.2 MB |
-| .deb | 244 KB | 1.7 MB (built locally) |
-| AppImage | 1.1 MB | ~70–90 MB expected (bundles WebKitGTK; local bundling hit a VM linuxdeploy fault, CI builds it) |
-| Needs installed browser | **Yes** (Chromium-based) | **No** |
-| Streams on stock Ubuntu | Yes (via Chromium) | **No — WebKitGTK has no WebRTC** |
-
-## Known limits
-
-- **Streaming blocked on stock WebKitGTK** — see the warning above. This
-  is verified, not theoretical: `--probe` shows `rtcPeerConnection:
-  "undefined"` and the page error that kills the app.
-- NVIDIA does not officially support GeForce NOW web on Linux browsers;
-  the official route is their native Linux client.
-- On very old hardware (e.g. a Pentium-era laptop) 720p is the sensible
-  target if/when streaming works; NVIDIA recommends 15 Mbps for 720p60,
-  25 Mbps for 1080p60, wired Ethernet or 5 GHz Wi-Fi.
-
-## Build from source
-
-```bash
-# System deps (Debian/Ubuntu):
-sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file \
-  libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
-cargo test --locked --manifest-path src-tauri/Cargo.toml
-npm install --no-save @tauri-apps/cli@2.8.4
-npx tauri build --bundles deb,appimage
-```
-
-Note: `src-tauri/Cargo.lock` is committed and builds use `--locked` on
-purpose — newer `tauri-macros`/`wry` patch releases fail to compile
-against Tauri 2.8, and Tauri 2.11.6's own menu plugin doesn't compile.
-The lockfile pins the era-matched set that builds clean.
+Shortcuts in the window: **F11** fullscreen, **Ctrl+R** reload,
+**Alt+Left** back, **Ctrl+W** quit (Chromium-family). Firefox kiosk:
+**F11** or **Alt+F4** to leave.
 
 ## Changelog
 
-- **2.0.0** — Reworked from a Chromium launcher into a self-contained
-  Rust app (Tauri v2 + embedded WebKitGTK): persistent session, fullscreen,
-  native shortcuts, permission handling, `--probe` diagnostics.
-  No installed browser needed. Streaming verified blocked on stock
-  Ubuntu WebKitGTK (no `RTCPeerConnection`) — see warning above.
-- **1.0.0** — Tiny Rust launcher opening GeForce NOW in an installed
-  Chromium-based browser's app window with a persistent profile.
+- **v1.1.0** — uses your default browser (xdg-settings → xdg-mime →
+  $BROWSER → fallback scan); Firefox-family dedicated profile + kiosk;
+  plain open for other browsers; .deb no longer depends on Chromium
+  (only `xdg-utils`); Tauri experiment moved to `tauri-experiment` branch.
+- **v1.0.0** — Rust launcher, Chromium-family only, .deb pulled in Chromium.
+
+## Known limits
+
+- Streaming depends on your default browser's WebRTC/H.264 support.
+- Old hardware: expect 720p60 to be the sensible target; wired/5 GHz
+  networking recommended.
+- Linux x86_64 only. Unofficial; NVIDIA's own client is separate.
 
 ## Licence
 
-MIT. The icon is original artwork, not NVIDIA's logo.
+MIT. GeForce NOW is a trademark of NVIDIA Corporation.

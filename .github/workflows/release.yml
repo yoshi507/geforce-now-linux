@@ -5,15 +5,16 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to release (e.g. 2.0.0)"
+        description: "Version to release (e.g. 1.0.0)"
         required: true
 permissions:
   contents: write
 jobs:
   release:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
       - name: Resolve version
         id: v
         run: |
@@ -22,46 +23,20 @@ jobs:
           else
             echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
           fi
-      - name: Install Tauri/WebKitGTK system dependencies
+      - run: cargo test
+      - run: cargo build --release
+      - name: Package .deb + AppImage
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev build-essential \
-            curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev \
-            librsvg2-dev patchelf libfuse2
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
-      - name: Build .deb + AppImage with the Tauri bundler
-        env:
-          APPIMAGE_EXTRACT_AND_RUN: "1"
-        run: |
-          npm install --no-save @tauri-apps/cli@2.8.4
-          npx tauri build --bundles deb,appimage
-          find src-tauri/target/release/bundle -type f | sort
-      - name: Collect release assets
-        run: |
-          VERSION="${{ steps.v.outputs.version }}"
-          mkdir -p dist
-          DEB=$(find src-tauri/target/release/bundle/deb -name '*.deb' | head -1)
-          APPIMAGE=$(find src-tauri/target/release/bundle/appimage -name '*.AppImage' | head -1)
-          test -n "$DEB" && test -n "$APPIMAGE"
-          cp "$DEB" "dist/geforce-now-linux_${VERSION}_amd64.deb"
-          cp "$APPIMAGE" "dist/GeForce-NOW-Linux-${VERSION}-x86_64.AppImage"
-          (cd dist && sha256sum ./* > SHA256SUMS.txt)
-          ls -lh dist
-          dpkg-deb --info "dist/geforce-now-linux_${VERSION}_amd64.deb"
+          sudo apt-get install -y -qq libfuse2t64 || sudo apt-get install -y -qq libfuse2
+          chmod +x packaging/build-packages.sh
+          packaging/build-packages.sh "${{ steps.v.outputs.version }}"
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v${{ steps.v.outputs.version }}"
-          NOTES="Self-contained Rust app (Tauri v2 + embedded WebKitGTK webview) for GeForce NOW web. No installed Chrome/Chromium/Brave needed. Linux .deb + AppImage (x86_64). Streaming depends on your distro WebKitGTK WebRTC/H.264 support — run with --probe to check; see README. Unofficial, not affiliated with NVIDIA."
           gh release create "$TAG" dist/* \
             --title "GeForce NOW Linux $TAG" \
-            --notes "$NOTES" \
+            --notes "Tiny Rust launcher for GeForce NOW web. Linux .deb + AppImage (x86_64). Uses your default browser (xdg-settings/xdg-mime) — no Chromium dependency. Chromium-family gets a dedicated app window + profile, Firefox a dedicated profile, anything else a plain open. Unofficial, not affiliated with NVIDIA." \
             || gh release upload "$TAG" dist/* --clobber
