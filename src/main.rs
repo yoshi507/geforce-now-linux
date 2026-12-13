@@ -8,6 +8,10 @@
 //!
 //! - Chromium-family default (Chrome/Chromium/Brave/Edge/…): dedicated
 //!   app window (`--app=`) with its own persistent profile, fullscreen.
+//! - Opera default: Opera ignores Chromium's `--app=` switch, so it got
+//!   no URL at all and opened its start page (v1.1.0 bug). Opera gets
+//!   kiosk mode + the URL as a positional argument + its own profile,
+//!   with startup prefs pre-seeded to GeForce NOW.
 //! - Firefox-family default (Firefox/LibreWolf/Waterfox/…): dedicated
 //!   profile directory (your normal Firefox profile is untouched),
 //!   kiosk mode for fullscreen.
@@ -44,6 +48,9 @@ const BROWSER_CANDIDATES: &[&str] = &[
     "vivaldi-stable",
     "vivaldi",
     "opera",
+    "opera-stable",
+    "opera-beta",
+    "opera-developer",
     "ungoogled-chromium",
     "thorium-browser",
     "thorium",
@@ -58,12 +65,14 @@ const FLATPAK_CANDIDATES: &[&str] = &[
     "org.chromium.Chromium",
     "com.brave.Browser",
     "com.microsoft.Edge",
+    "com.opera.Opera",
     "org.mozilla.firefox",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BrowserKind {
     Chromium,
+    Opera,
     Firefox,
     Other,
 }
@@ -72,6 +81,9 @@ impl BrowserKind {
     fn label(self) -> &'static str {
         match self {
             BrowserKind::Chromium => "Chromium-family (dedicated app window + profile)",
+            BrowserKind::Opera => {
+                "Opera (kiosk app window + dedicated profile; Opera ignores --app=)"
+            }
             BrowserKind::Firefox => "Firefox-family (dedicated profile)",
             BrowserKind::Other => "other (plain open)",
         }
@@ -95,12 +107,15 @@ fn classify(name: &str) -> BrowserKind {
         "microsoft-edge",
         "msedge",
         "vivaldi",
-        "opera",
         "thorium",
         "ungoogled",
         "yandex",
     ];
-    if FIREFOX.iter().any(|k| n.contains(k)) {
+    if n.contains("opera") {
+        // Opera is Chromium-based but ignores --app= (see browser_args),
+        // so it must not fall into the generic Chromium path.
+        BrowserKind::Opera
+    } else if FIREFOX.iter().any(|k| n.contains(k)) {
         BrowserKind::Firefox
     } else if CHROMIUM.iter().any(|k| n.contains(k)) {
         BrowserKind::Chromium
@@ -218,8 +233,10 @@ Options:
   -V, --version       Version
 
 Chromium-family defaults get a dedicated app window + profile;
-Firefox-family defaults get a dedicated profile (your normal profile
-is untouched); any other default browser just opens the URL.
+Opera gets a kiosk app window + dedicated profile (Opera ignores
+Chromium's --app= switch); Firefox-family defaults get a dedicated
+profile (your normal profile is untouched); any other default
+browser just opens the URL.
 Streaming needs WebRTC + H.264 in that browser — Chrome/Chromium/
 Brave/Edge/Firefox all qualify. Unofficial, not affiliated with NVIDIA.",
         version = env!("CARGO_PKG_VERSION")
@@ -377,12 +394,30 @@ fn desktop_exec(desktop_id: &str) -> Option<Vec<String>> {
     };
     for dir in applications_dirs() {
         if let Ok(text) = fs::read_to_string(dir.join(&file_name)) {
-            for line in text.lines() {
-                if let Some(exec) = line.strip_prefix("Exec=") {
-                    let tokens = parse_exec(exec.trim());
-                    if !tokens.is_empty() {
-                        return Some(tokens);
-                    }
+            if let Some(tokens) = desktop_entry_exec(&text) {
+                return Some(tokens);
+            }
+        }
+    }
+    None
+}
+
+/// Exec from the [Desktop Entry] section only — never a
+/// [Desktop Action …] Exec (e.g. "new private window"), which would
+/// launch the wrong window type.
+fn desktop_entry_exec(text: &str) -> Option<Vec<String>> {
+    let mut in_entry = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_entry = line == "[Desktop Entry]";
+            continue;
+        }
+        if in_entry {
+            if let Some(exec) = line.strip_prefix("Exec=") {
+                let tokens = parse_exec(exec.trim());
+                if !tokens.is_empty() {
+                    return Some(tokens);
                 }
             }
         }
@@ -546,6 +581,7 @@ fn profile_for(kind: BrowserKind, opts: &Options) -> PathBuf {
     let base = default_profile_dir();
     match kind {
         BrowserKind::Firefox => base.with_file_name("profile-firefox"),
+        BrowserKind::Opera => base.with_file_name("profile-opera"),
         _ => base,
     }
 }
@@ -572,6 +608,26 @@ fn browser_args(browser: &Browser, opts: &Options, profile: &Path) -> Vec<String
                 args.push("--disable-features=UserAgentClientHint".to_string());
             }
         }
+        BrowserKind::Opera => {
+            // Opera ignores Chromium's --app= switch: v1.1.0 passed only
+            // --app=<url> with no positional URL, so Opera opened its
+            // start page. Kiosk mode gives the same app-like window (no
+            // tabs/address bar) and the URL goes positional, which Opera
+            // honours. --user-data-dir is supported by Opera on Linux.
+            args.push(format!("--user-data-dir={}", profile.display()));
+            args.push("--no-first-run".to_string());
+            args.push("--no-default-browser-check".to_string());
+            args.push("--disable-features=Translate,MediaRouter".to_string());
+            args.push("--autoplay-policy=no-user-gesture-required".to_string());
+            match opts.mode {
+                WindowMode::Fullscreen | WindowMode::Kiosk => args.push("--kiosk".to_string()),
+                WindowMode::Windowed => args.push("--start-maximized".to_string()),
+            }
+            if opts.spoof_windows {
+                args.push(format!("--user-agent={WINDOWS_UA}"));
+            }
+            args.push(opts.url.clone());
+        }
         BrowserKind::Firefox => {
             args.push("--no-remote".to_string());
             args.push("--profile".to_string());
@@ -580,6 +636,7 @@ fn browser_args(browser: &Browser, opts: &Options, profile: &Path) -> Vec<String
                 WindowMode::Fullscreen | WindowMode::Kiosk => args.push("--kiosk".to_string()),
                 WindowMode::Windowed => {}
             }
+            args.push("-url".to_string());
             args.push(opts.url.clone());
         }
         BrowserKind::Other => args.push(opts.url.clone()),
@@ -588,13 +645,50 @@ fn browser_args(browser: &Browser, opts: &Options, profile: &Path) -> Vec<String
     args
 }
 
-fn write_firefox_user_js(profile: &Path) {
+/// Pre-seed the dedicated Firefox profile on every launch so a fresh
+/// profile opens GeForce NOW, not the welcome/start page (which in
+/// kiosk mode hides the real tab). Dedicated profile, so rewriting
+/// user.js wholesale is safe.
+fn write_firefox_user_js(profile: &Path, opts: &Options) {
     let _ = fs::create_dir_all(profile);
-    let path = profile.join("user.js");
-    let line = format!("user_pref(\"general.useragent.override\", \"{WINDOWS_UA}\");\n");
-    let existing = fs::read_to_string(&path).unwrap_or_default();
-    if !existing.contains("general.useragent.override") {
-        let _ = fs::write(&path, format!("{existing}{line}"));
+    let mut js = format!(
+        "user_pref(\"browser.startup.page\", 1);\n\
+         user_pref(\"browser.startup.homepage\", \"{url}\");\n\
+         user_pref(\"browser.startup.homepage_override.mstone\", \"ignore\");\n\
+         user_pref(\"startup.homepage_welcome_url\", \"\");\n\
+         user_pref(\"startup.homepage_welcome_url.additional\", \"\");\n\
+         user_pref(\"browser.aboutwelcome.enabled\", false);\n\
+         user_pref(\"browser.shell.checkDefaultBrowser\", false);\n\
+         user_pref(\"datareporting.policy.dataSubmissionEnabled\", false);\n",
+        url = opts.url
+    );
+    if opts.spoof_windows {
+        js.push_str(&format!(
+            "user_pref(\"general.useragent.override\", \"{WINDOWS_UA}\");\n"
+        ));
+    }
+    let _ = fs::write(profile.join("user.js"), js);
+}
+
+/// Pre-seed Opera's dedicated profile: "First Run" sentinel suppresses
+/// first-run UI; Preferences (only when absent, never clobber the
+/// user's session/settings) makes startup open GeForce NOW instead of
+/// the start page even if the positional URL is ever dropped.
+fn seed_opera_profile(profile: &Path, opts: &Options) {
+    let _ = fs::create_dir_all(profile.join("Default"));
+    let first_run = profile.join("First Run");
+    if !first_run.exists() {
+        let _ = fs::write(&first_run, "");
+    }
+    let prefs = profile.join("Default").join("Preferences");
+    if !prefs.exists() {
+        let json = format!(
+            "{{\"browser\":{{\"check_default_browser\":false}},\
+             \"homepage\":\"{url}\",\"homepage_is_newtabpage\":false,\
+             \"session\":{{\"restore_on_startup\":4,\"startup_urls\":[\"{url}\"]}}}}",
+            url = opts.url
+        );
+        let _ = fs::write(&prefs, json);
     }
 }
 
@@ -696,6 +790,7 @@ fn main() {
         } else {
             reset_one_profile(&default_profile_dir());
             reset_one_profile(&default_profile_dir().with_file_name("profile-firefox"));
+            reset_one_profile(&default_profile_dir().with_file_name("profile-opera"));
         }
         return;
     }
@@ -737,8 +832,10 @@ fn main() {
             ));
             exit(1);
         }
-        if browser.kind == BrowserKind::Firefox && opts.spoof_windows {
-            write_firefox_user_js(&profile);
+        match browser.kind {
+            BrowserKind::Firefox => write_firefox_user_js(&profile, &opts),
+            BrowserKind::Opera => seed_opera_profile(&profile, &opts),
+            _ => {}
         }
     }
     let mut cmd = browser.command();
@@ -776,6 +873,10 @@ mod tests {
         assert_eq!(classify("firefox"), BrowserKind::Firefox);
         assert_eq!(classify("org.mozilla.firefox"), BrowserKind::Firefox);
         assert_eq!(classify("librewolf"), BrowserKind::Firefox);
+        assert_eq!(classify("opera"), BrowserKind::Opera);
+        assert_eq!(classify("opera-stable"), BrowserKind::Opera);
+        assert_eq!(classify("opera.desktop"), BrowserKind::Opera);
+        assert_eq!(classify("com.opera.Opera"), BrowserKind::Opera);
         assert_eq!(classify("epiphany"), BrowserKind::Other);
         assert_eq!(classify("qutebrowser"), BrowserKind::Other);
     }
@@ -818,6 +919,7 @@ mod tests {
         let args = browser_args(&fake_browser(BrowserKind::Firefox), &opts, &profile);
         assert!(args.contains(&"--no-remote".to_string()));
         assert!(args.contains(&"--kiosk".to_string()));
+        assert_eq!(args[args.len() - 2], "-url");
         assert_eq!(args.last().unwrap(), DEFAULT_URL);
         assert!(!args.iter().any(|a| a.starts_with("--app=")));
         let opts = parse_args(&["--windowed".into()]).unwrap();
@@ -827,6 +929,38 @@ mod tests {
             Path::new("/tmp/ff"),
         );
         assert!(!args.contains(&"--kiosk".to_string()));
+    }
+
+    #[test]
+    fn opera_kiosk_positional_url_no_app_flag() {
+        // Regression: Opera ignores --app=, so v1.1.0 (only --app=<url>,
+        // no positional URL) opened Opera's start page.
+        let opts = parse_args(&[]).unwrap();
+        let profile = profile_for(BrowserKind::Opera, &opts);
+        assert!(profile.ends_with("profile-opera"));
+        let args = browser_args(&fake_browser(BrowserKind::Opera), &opts, &profile);
+        assert!(!args.iter().any(|a| a.starts_with("--app=")), "{args:?}");
+        assert!(args.contains(&"--kiosk".to_string()));
+        assert!(args
+            .iter()
+            .any(|a| a.starts_with("--user-data-dir=") && a.ends_with("profile-opera")));
+        assert_eq!(args.last().unwrap(), DEFAULT_URL);
+        let opts = parse_args(&["--windowed".into()]).unwrap();
+        let args = browser_args(
+            &fake_browser(BrowserKind::Opera),
+            &opts,
+            Path::new("/tmp/op"),
+        );
+        assert!(!args.contains(&"--kiosk".to_string()));
+        assert_eq!(args.last().unwrap(), DEFAULT_URL);
+    }
+
+    #[test]
+    fn desktop_exec_ignores_action_sections() {
+        let text = "[Desktop Entry]\nExec=opera %U\n\n[Desktop Action new-private-window]\nExec=opera --private %U\n";
+        assert_eq!(desktop_entry_exec(text).unwrap(), vec!["opera"]);
+        let text = "[Desktop Action x]\nExec=opera --private\n";
+        assert_eq!(desktop_entry_exec(text), None);
     }
 
     #[test]
