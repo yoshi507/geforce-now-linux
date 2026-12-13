@@ -1,0 +1,24 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - run: cargo build --release
+      - name: Smoke test launcher diagnostics
+        run: |
+          ./target/release/geforce-now-linux --help
+          ./target/release/geforce-now-linux --version
+          # No browser on the runner is fine for --check only if one exists;
+          # google-chrome is preinstalled on GitHub runners.
+          ./target/release/geforce-now-linux --check || true

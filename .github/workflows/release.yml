@@ -1,0 +1,42 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release (e.g. 1.0.0)"
+        required: true
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Resolve version
+        id: v
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          fi
+      - run: cargo test
+      - run: cargo build --release
+      - name: Package .deb + AppImage
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libfuse2t64 || sudo apt-get install -y -qq libfuse2
+          chmod +x packaging/build-packages.sh
+          packaging/build-packages.sh "${{ steps.v.outputs.version }}"
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v${{ steps.v.outputs.version }}"
+          gh release create "$TAG" dist/* \
+            --title "GeForce NOW Linux $TAG" \
+            --notes "Tiny Rust launcher for GeForce NOW web. Linux .deb + AppImage (x86_64). Requires a Chromium-based browser (Chrome/Chromium/Brave/Edge) for WebRTC streaming. Unofficial, not affiliated with NVIDIA." \
+            || gh release upload "$TAG" dist/* --clobber
