@@ -5,7 +5,11 @@ on:
   pull_request:
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -23,3 +27,12 @@ jobs:
           # --check must at least not crash the smoke test.
           ./target/release/geforce-now-linux --check || true
           BROWSER=firefox ./target/release/geforce-now-linux --check || true
+      - name: Package + verify architecture (deb/AppImage, native arch)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libfuse2 file || sudo apt-get install -y -qq libfuse2t64 file
+          chmod +x packaging/build-packages.sh
+          packaging/build-packages.sh
+          DEB="$(ls dist/*.deb)"
+          test "$(dpkg-deb -f "$DEB" Architecture)" = "$(dpkg --print-architecture)"
+          ls -lh dist/

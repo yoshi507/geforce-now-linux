@@ -5,13 +5,20 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to release (e.g. 1.0.0)"
+        description: "Version to release (e.g. 1.1.2)"
         required: true
 permissions:
   contents: write
 jobs:
-  release:
-    runs-on: ubuntu-24.04
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Pinned to 22.04 (glibc 2.35) so packages run on older-but-
+        # current distros incl. Raspberry Pi OS / Mint. Native arm64
+        # runner for the ARM64 build — no cross-compile guesswork.
+        os: [ubuntu-22.04, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -25,18 +32,47 @@ jobs:
           fi
       - run: cargo test
       - run: cargo build --release
-      - name: Package .deb + AppImage
+      - name: Package .deb + AppImage (native arch)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libfuse2t64 || sudo apt-get install -y -qq libfuse2
+          sudo apt-get install -y -qq libfuse2 file || sudo apt-get install -y -qq libfuse2t64 file
           chmod +x packaging/build-packages.sh
           packaging/build-packages.sh "${{ steps.v.outputs.version }}"
+      - name: Verify package architecture + ELF
+        run: |
+          set -euo pipefail
+          DEB="$(ls dist/*.deb)"
+          test "$(dpkg-deb -f "$DEB" Architecture)" = "$(dpkg --print-architecture)"
+          rm -rf /tmp/deb-extract && mkdir /tmp/deb-extract
+          dpkg-deb -x "$DEB" /tmp/deb-extract
+          file /tmp/deb-extract/usr/bin/geforce-now-linux
+          ls -lh dist/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages-${{ matrix.os }}
+          path: dist/*
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with: {pattern: packages-*, path: dist, merge-multiple: true}
+      - name: Resolve version
+        id: v
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          fi
       - name: Publish release
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          ls -lh dist/
           TAG="v${{ steps.v.outputs.version }}"
           gh release create "$TAG" dist/* \
             --title "GeForce NOW Linux $TAG" \
-            --notes "Tiny Rust launcher for GeForce NOW web. Linux .deb + AppImage (x86_64). Uses your default browser (xdg-settings/xdg-mime) — no Chromium dependency. Chromium-family gets a dedicated app window + profile, Firefox a dedicated profile, anything else a plain open. Unofficial, not affiliated with NVIDIA." \
+            --notes "Tiny Rust launcher for GeForce NOW web. Linux .deb + AppImage for x86_64 (amd64) and ARM64 (arm64/aarch64, e.g. Raspberry Pi with a 64-bit OS). Uses your default browser (xdg-settings/xdg-mime) — no Chromium dependency. Chromium-family gets a dedicated app window + profile, Firefox a dedicated profile, anything else a plain open. On a Pi, streaming quality depends on your browser's WebRTC/H.264 support and hardware decode. Unofficial, not affiliated with NVIDIA." \
             || gh release upload "$TAG" dist/* --clobber

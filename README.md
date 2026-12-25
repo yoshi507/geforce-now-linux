@@ -49,10 +49,22 @@ fail to stream. `--check` shows exactly what will be launched.
 
 ### .deb (Debian/Ubuntu/Mint)
 
+x86_64:
+
 ```bash
-curl -LO https://github.com/yoshi507/geforce-now-linux/releases/download/v1.1.1/geforce-now-linux_1.1.1_amd64.deb
-sudo apt install ./geforce-now-linux_1.1.1_amd64.deb
+curl -LO https://github.com/yoshi507/geforce-now-linux/releases/download/v1.1.2/geforce-now-linux_1.1.2_amd64.deb
+sudo apt install ./geforce-now-linux_1.1.2_amd64.deb
 geforce-now-linux --check   # see your detected default browser + command
+geforce-now-linux
+```
+
+ARM64 (Raspberry Pi with a 64-bit OS / arm64 Debian/Ubuntu) — same
+thing with the `_arm64` package:
+
+```bash
+curl -LO https://github.com/yoshi507/geforce-now-linux/releases/download/v1.1.2/geforce-now-linux_1.1.2_arm64.deb
+sudo apt install ./geforce-now-linux_1.1.2_arm64.deb
+geforce-now-linux --check
 geforce-now-linux
 ```
 
@@ -61,10 +73,11 @@ The .deb depends only on `xdg-utils` — no browser is pulled in.
 ### AppImage (any distro)
 
 ```bash
-curl -LO https://github.com/yoshi507/geforce-now-linux/releases/download/v1.1.0/GeForce-NOW-Linux-1.1.1-x86_64.AppImage
-chmod +x GeForce-NOW-Linux-1.1.1-x86_64.AppImage
-./GeForce-NOW-Linux-1.1.1-x86_64.AppImage --check
-./GeForce-NOW-Linux-1.1.1-x86_64.AppImage
+curl -LO https://github.com/yoshi507/geforce-now-linux/releases/download/v1.1.2/GeForce-NOW-Linux-1.1.2-x86_64.AppImage
+chmod +x GeForce-NOW-Linux-1.1.2-x86_64.AppImage
+./GeForce-NOW-Linux-1.1.2-x86_64.AppImage --check
+./GeForce-NOW-Linux-1.1.2-x86_64.AppImage
+# ARM64 / Raspberry Pi: use GeForce-NOW-Linux-1.1.2-aarch64.AppImage instead
 ```
 
 ## Usage
@@ -88,6 +101,16 @@ Shortcuts in the window: **F11** fullscreen, **Ctrl+R** reload,
 
 ## Changelog
 
+- **v1.1.2** — Linux ARM64 builds: native arm64 `.deb` and aarch64
+  AppImage for Raspberry Pi (64-bit OS) / arm64 Debian/Ubuntu, built
+  on a native arm64 runner pinned to Ubuntu 22.04 (glibc 2.35 floor,
+  same as x86_64 now). Packaging script is architecture-aware and
+  refuses to mislabel a package; CI verifies deb Architecture + ELF
+  on both architectures. The launcher itself is identical — on a Pi,
+  whether GeForce NOW streams well depends on your default
+  browser's WebRTC/H.264 hardware decode (Chromium on Raspberry Pi OS
+  is the best bet; expect 720p). Not yet hardware-tested on a Pi.
+
 - **v1.1.1** — Opera fix: Opera ignores Chromium's `--app=` switch, so
   v1.1.0 opened Opera's start page instead of GeForce NOW. Opera now
   gets kiosk mode + positional URL + dedicated `profile-opera` with
@@ -106,7 +129,9 @@ Shortcuts in the window: **F11** fullscreen, **Ctrl+R** reload,
 - Streaming depends on your default browser's WebRTC/H.264 support.
 - Old hardware: expect 720p60 to be the sensible target; wired/5 GHz
   networking recommended.
-- Linux x86_64 only. Unofficial; NVIDIA's own client is separate.
+- Linux x86_64 and ARM64. On ARM64 the launcher runs natively, but
+  streaming still depends on the browser (see v1.1.2 note above).
+  Unofficial; NVIDIA's own client is separate.
 
 ## Licence
 

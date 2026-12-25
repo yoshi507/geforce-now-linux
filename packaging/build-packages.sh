@@ -6,6 +6,19 @@ cd "$(dirname "$0")/.."
 
 VERSION="${1:-$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')}"
 BIN="target/release/geforce-now-linux"
+# Architecture of the binary being packaged (build natively per arch:
+# x86_64 host -> amd64, aarch64 host -> arm64). Refuse anything else
+# rather than mislabel a package.
+DEB_ARCH="$(dpkg --print-architecture 2>/dev/null || echo unknown)"
+case "$DEB_ARCH" in
+  amd64) APPIMAGE_ARCH="x86_64"; ELF_ARCH="x86-64" ;;
+  arm64) APPIMAGE_ARCH="aarch64"; ELF_ARCH="ARM aarch64" ;;
+  *) echo "unsupported build architecture: $DEB_ARCH (need amd64 or arm64)" >&2; exit 1 ;;
+esac
+if command -v file >/dev/null 2>&1; then
+  file "$BIN"
+  file "$BIN" | grep -q "$ELF_ARCH" || { echo "binary ELF arch does not match $DEB_ARCH" >&2; exit 1; }
+fi
 [ -x "$BIN" ] || { echo "missing $BIN — run cargo build --release first" >&2; exit 1; }
 mkdir -p dist
 
@@ -28,7 +41,7 @@ Package: geforce-now-linux
 Version: $VERSION
 Section: games
 Priority: optional
-Architecture: amd64
+Architecture: $DEB_ARCH
 Installed-Size: $INSTALLED_KB
 Depends: xdg-utils
 Maintainer: Oliver (yoshi507) <yoshi507@users.noreply.github.com>
@@ -42,7 +55,7 @@ EOF
 chmod 755 "$DEB_ROOT" "$DEB_ROOT/DEBIAN"
 chmod -R a+rX "$DEB_ROOT/usr"
 dpkg-deb --build --root-owner-group "$DEB_ROOT" \
-  "dist/geforce-now-linux_${VERSION}_amd64.deb"
+  "dist/geforce-now-linux_${VERSION}_${DEB_ARCH}.deb"
 
 # ---------- AppImage ----------
 APPDIR="$(mktemp -d)/GeForceNOW.AppDir"
@@ -68,12 +81,12 @@ APPIMAGETOOL="${APPIMAGETOOL:-appimagetool}"
 if ! command -v "$APPIMAGETOOL" >/dev/null 2>&1; then
   echo "appimagetool not found; downloading it..." >&2
   curl -fsSL -o /tmp/appimagetool \
-    https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+    https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${APPIMAGE_ARCH}.AppImage
   chmod +x /tmp/appimagetool
   APPIMAGETOOL=/tmp/appimagetool
 fi
-ARCH=x86_64 "$APPIMAGETOOL" --appimage-extract-and-run "$APPDIR" \
-  "dist/GeForce-NOW-Linux-${VERSION}-x86_64.AppImage"
+ARCH="$APPIMAGE_ARCH" "$APPIMAGETOOL" --appimage-extract-and-run "$APPDIR" \
+  "dist/GeForce-NOW-Linux-${VERSION}-${APPIMAGE_ARCH}.AppImage"
 
-(cd dist && sha256sum ./* > SHA256SUMS.txt)
+(cd dist && sha256sum geforce-now-linux_${VERSION}_${DEB_ARCH}.deb GeForce-NOW-Linux-${VERSION}-${APPIMAGE_ARCH}.AppImage > SHA256SUMS-${APPIMAGE_ARCH}.txt)
 ls -lh dist
